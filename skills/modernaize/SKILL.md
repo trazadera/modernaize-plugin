@@ -225,6 +225,10 @@ Reading a `til_check` answer:
   candidate (the candidates are listed when there are several). They never block and never change
   resolved; you get a count, a summary and the first items. A target or feeds value with exactly
   one candidate is outstanding instead, and its message ends with "suggested: <name>".
+  Also listed here, with kind reexpressed_twice: one original construct that the revision defines
+  twice under two names, by two constructs of the same kind with the same origin that declare
+  neither two layers nor a split (cardinality 1:N). Keep one of them, or declare why they are
+  two. When the revision pins one fraction of a split run, this item is outstanding instead.
 - merge: present only when the revision pins one fraction of a split run. A preview of how the run
   will merge that fraction, assuming every other fraction returns its input unchanged: the merge
   status, the constructs it drops, the boundaries at risk and its diagnostics (or available false
