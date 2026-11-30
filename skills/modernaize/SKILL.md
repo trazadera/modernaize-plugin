@@ -35,7 +35,9 @@ token the user configured, so a refusal is the product's answer, not a bug.
    `list_proposals` shows the proposal and its revisions.
 8. Output: `list_output_options` to pick a destination, `create_output` with the proposal revision
    version, then `get_output_status` every 30 to 60 seconds until it is final. Read the results
-   with `list_output_files`, `get_output_file_content` and `get_quality_report`.
+   with `list_output_files`, `get_output_file_content`, `search_output_files` and
+   `get_quality_report` (read the summary and the points each dimension loses first, then page the
+   findings of one dimension or kind).
 
 Worked example: "migrate this folder of DataStage jobs to dbt on Snowflake". Call `list_projects`
 to check for an existing project, `create_project` with sourceLanguage DATASTAGE, zip the folder
@@ -94,19 +96,59 @@ A proposal needs an ENRICHED (or ENRICHED_PARTIAL) project.
   one destination: systemBlueprintId (dbt, optional orchestration) or frameworkRealizationId (Java,
   optional targetPlatformId). Optional ordered userBlueprintIds (up to 20), modelAlias and name. Needs EDITOR. This is a
   paid run: only start it when the user asked for it.
-- `list_outputs`: every output of a project with its status.
+- `list_outputs`: every output of a project with its status, its origin (WORKER, or GIT_IMPORT when a
+  sync brought it from the repository), parentOutputId, git revision (commit, branch, pull request)
+  and validation state.
 - `get_output_status`: the authoritative status of an output. PENDING and GENERATING are in
   progress; COMPLETED, COMPILE_FAILED, ERROR and ABANDONED are final. worker.error says why a
   Worker failed; read it when errorMessage is empty. proposalVersion is the proposal revision the
   output was generated from. worker.phase PAUSED means an operator stopped
-  the Worker at a save point: the output stays GENERATING until it is resumed.
+  the Worker at a save point: the output stays GENERATING until it is resumed. fileCount is the
+  number of files; list them with `list_output_files`. It also carries origin, parentOutputId,
+  revision and validation.
 - `cancel_output`: stops an output that is still generating. Needs EDITOR and confirm set to true,
   only after the user explicitly agrees.
 - `retry_output`: generates a failed or abandoned output again, as a new output whose id it
   returns. Needs EDITOR. This is a paid run.
-- `list_output_files`: names, paths and per-file status, without contents.
-- `get_output_file_content`: the content of one file, by its exact path from the file list.
-- `get_quality_report`: the quality report of an output. Needs EDITOR.
+- `list_output_files`: one page of the files of an output (size defaults to 200), each with path,
+  size, type, status, a content hash and whether it changed against the parent output. Filter by
+  a path substring with q or by changed. The answer carries total: ask for the next page until
+  page times size reaches it. No contents.
+- `get_output_file_content`: the content of one file, by its exact path from the file list. It
+  stops at 1 MiB and says truncated; pass preview false to read the whole file. A binary file
+  returns its size and hash, not its content.
+- `search_output_files`: finds text in the files of an output, literal or regex, with optional
+  caseSensitive and a path glob. Returns matches (path, line, text), skipped (files it could not
+  search, with the reason) and truncated.
+- `get_quality_report`: the quality report of an output. The text is a markdown summary with the
+  overall score, the nine dimensions (score, the counts behind it, points it takes off the overall,
+  and a one-sentence meaning of what each measures) and the findings counted by dimension and kind, with how many are listed; then the Legacy QA of
+  the original (`legacyQa` in the JSON): how many of the recorded legacy cases pass (X of Y), for
+  each failing case the exact differences (files, tables with rows missing or extra, return code)
+  or why it did not run, the tables and files each case touches, and the files changed between the
+  check that found a case different and the one that passed it. The Legacy QA is not part of the
+  score. structuredContent is the same report as JSON. It states no verdict. Findings come one group at a time: set detail to
+  full and give dimension, kind, limit and offset; a finding's location is path:line (open it with
+  `get_output_file_content`) or project when no file holds it. Needs EDITOR.
+- `get_output_git_status`: the git status of an output: origin, parent and child outputs, revision,
+  the project's repository link, lastOperation (the project's newest push or sync), validation,
+  `pullRequest` (number, url and state OPEN, MERGED, CLOSED or UNKNOWN of the pull request the
+  output's push opened), and
+  `repository`, the live check of whether the repository moved past the newest output (ahead TRUE,
+  FALSE or UNKNOWN; UNKNOWN is never "up to date"). Without a link or without GitHub in this
+  environment it answers a reason and no `repository`. After a sync the output you pushed is no
+  longer the newest: call it to find the output that matches the commit you are looking at.
+- `sync_output_from_git`: brings the linked repository into the project as a NEW output that
+  continues the lineage (optional ref and rootPath); nothing is overwritten. Needs EDITOR. It
+  returns an operationId: poll `get_output_git_status` until lastOperation with that id is
+  SUCCEEDED, NO_CHANGE or FAILED. A new output gets a validation job.
+- `push_output_to_git`: pushes the output to the linked repository as one commit on a new branch
+  plus a pull request; the default branch is never touched. Needs EDITOR. Poll
+  `get_output_git_status` the same way; the answer names the branch and the pull request.
+- `validate_output`: builds and tests the output's delivered files, with no model; the result is
+  the validation field of `get_output_git_status`. With review set to true it starts a REVIEW
+  instead, which is paid and runs a Worker model (optional model alias): only start one when the
+  user asked for it. Needs EDITOR.
 - `delete_output`: permanently deletes an output. Needs EDITOR and confirm set to true, only after
   the user explicitly agrees.
 
@@ -160,22 +202,39 @@ Editing a native system definition (needs EDITOR; checking needs USER):
 
 - `til_create`: create a new system definition version from a complete TIL document.
 - `til_check`: validate an exact revision, optionally with candidate changes, without writing.
-  The outstanding list is everything the candidate still owes; each source construct and each
-  operation of a source transform is cited by its own pointer, and a citation of a pointer the
-  pinned source does not have is a provenance error. Unresolved flow targets and feeds values
-  with no single candidate come apart as advisories and never count as outstanding.
-  When the revision pins one fraction of a split run, the reply also has a merge section: a
-  preview of how the run will merge that fraction, assuming every other fraction returns its
-  input unchanged. What that merge refuses of the fraction is in the outstanding list with the
-  rest: an owned item its result does not cover, and a construct it returns in versions the merge
-  cannot choose between. A construct the merge drops for its owner's version is listed in the
-  section and does not block. An owned item listed there as a boundary at risk does not block
-  either, but the run fails if another fraction keeps its declaration of that item. The preview
-  cannot see what the other fractions will really return.
 - `til_apply_changes`: apply an ordered batch of changes to an exact revision, creating a new
   revision.
 
 Always run `til_check` before `til_apply_changes`.
+
+Reading a `til_check` answer:
+
+- outstanding: everything the candidate still owes (failed schema or spec gate, every coherence
+  error and warning, every original construct and operation nothing cites, every source_refs
+  pointer that exists nowhere in the pinned source; each source construct and each operation of a
+  source transform is cited by its own pointer). resolved is true only when it is empty. It is
+  what to fix next, before `til_apply_changes`. summary counts every outstanding item by source,
+  severity and kind; the list itself comes one page at a time (page.total and nextOffset say what
+  remains; ask for the next page with outstanding.offset). Coherence findings appear only as
+  counts, because each one is already an outstanding item.
+- inherited: coherence warnings the original source already had on every construct of its own
+  kind that the element cites. They are not outstanding; never clear them by inventing what the
+  original system never had.
+- advisories: run_flow targets and feeds values that the pinned source does not resolve to a single
+  candidate (the candidates are listed when there are several). They never block and never change
+  resolved; you get a count, a summary and the first items. A target or feeds value with exactly
+  one candidate is outstanding instead, and its message ends with "suggested: <name>".
+- merge: present only when the revision pins one fraction of a split run. A preview of how the run
+  will merge that fraction, assuming every other fraction returns its input unchanged: the merge
+  status, the constructs it drops, the boundaries at risk and its diagnostics (or available false
+  with the reason it cannot be computed). What that merge refuses of the fraction is in the
+  outstanding list with the rest: an owned item its result does not cover, and a construct it
+  returns in versions the merge cannot choose between. A construct the merge drops for its owner's
+  version is listed in superseded and does not block. An item in boundaries at risk does not block
+  either, but the run fails if another fraction keeps its declaration of that item. The preview
+  cannot see what the other fractions will really return.
+- The check does not prove semantic equivalence, and it never accepts latest or a shard or internal
+  intermediate: always pass an exact revision.
 
 ## Context tools
 
@@ -198,8 +257,16 @@ Questions about generated code and its origin:
   `generate_til`, `create_proposal` and `create_output` may have succeeded on the server even if
   the call timed out. Read the status first (the file listing, `get_proposal_status` or
   `list_outputs`) and compare with what you sent, or you may start a second paid run.
-- **Paid runs need the user's go-ahead.** `create_proposal`, `create_output` and `retry_output`
-  start Workers that cost money and take minutes. Start one only when the user asked for it.
+- **Paid runs need the user's go-ahead.** `create_proposal`, `create_output`, `retry_output` and
+  `validate_output` with review set to true start Workers that cost money and take minutes. Start
+  one only when the user asked for it.
+- **Relay "your repository is ahead" and ask before syncing.** When `get_output_status`,
+  `list_output_files`, `get_output_file_content`, `search_output_files`, `get_quality_report` or
+  `get_output_git_status` answers with `repository` ahead TRUE and a message, tell the user that
+  message in your own reply and ask whether to sync before you rely on those files. Call
+  `sync_output_from_git` only after they agree: a sync creates a new output and starts a
+  validation job. Ahead UNKNOWN means it could not be checked: say so, never call it up to date.
+  Pushing needs the user's go-ahead as well.
 - **Confirm before deleting or cancelling.** Ask the user, then pass confirm set to true.
 - **Large replies.** If a reply is too large, the client saves it to a file. Read that file in
   parts, or ask for less with a narrower path, id, depth, offset or limit.
