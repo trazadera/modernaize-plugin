@@ -143,7 +143,8 @@ A proposal needs an ENRICHED (or ENRICHED_PARTIAL) project.
   returns an operationId: poll `get_output_git_status` until lastOperation with that id is
   SUCCEEDED, NO_CHANGE or FAILED. A new output gets a validation job.
 - `push_output_to_git`: pushes the output to the linked repository as one commit on a new branch
-  plus a pull request; the default branch is never touched. Needs EDITOR. Poll
+  plus a pull request; the default branch is never touched, except that a repository with no base
+  branch yet (a new empty one) first gets that branch with one empty initial commit. Needs EDITOR. Poll
   `get_output_git_status` the same way; the answer names the branch and the pull request.
 - `validate_output`: builds and tests the output's delivered files, with no model; the result is
   the validation field of `get_output_git_status`. With review set to true it starts a REVIEW
