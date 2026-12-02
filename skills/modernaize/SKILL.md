@@ -191,7 +191,8 @@ Reading:
 - `til_lineage`: lineage around a node, at construct or field level, upstream or downstream.
 - `til_explain`: one construct with its evidence and neighbours.
 - `til_provenance`: where a construct comes from, and through which proposal revisions it reached
-  which outputs.
+  which outputs. For a proposal revision it also gives the delivery inventory; pass the exact
+  locations you need as delivery items to get only those, with the header of the whole inventory.
 - `til_diff`: compare two exact revisions.
 - `til_assist`: focused explanation or suggested corrections on selected evidence.
 
